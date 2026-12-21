@@ -192,8 +192,8 @@
 		\midrule
 		1. El centro de acopio registra un lote & Asíncrona & Cola de mensajes RabbitMQ más almacenamiento local & Si no hay internet, el agente guarda el lote en su base local y lo reenvía al volver. & El internet de los centros se cae varias veces al día durante 10 a 40 min \\
 		2. Se solicita el certificado al servicio externo & Asíncrona hacia el servicio de certificados y síncrona (REST) & RabbitMQ con reintentos y cola de mensajes fallidos & La solicitud queda en cola. Si se agota los reintentos pasa a la cola de fallidos & El servicio externo tarda hasta 30 segundos \\
-		3. Un comprador consulta el estado de su lote & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		4. Al aprobarse la calidad, se genera el pago & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
+		3. Un comprador consulta el estado de su lote & Síncrona & REST sobre HTTPS al portal & El comprador ve un mensaje de servicio no disponible y puede reintentar ya que la consulta no modifica los datos & El comprador espera una respuesta inmediata \\
+		4. Al aprobarse la calidad, se genera el pago & Asíncrona & RabbitMQ con configuración manual & El evento queda en la cola durable y se procesa cuando el modulo de pagos vuelve & Hoy el pago se bloquea cuando falla el certificado \\
 		\bottomrule
 	\end{tabularx}
 	\renewcommand{\arraystretch}{1}
@@ -201,8 +201,10 @@
 \end{respuesta}
 
 \begin{respuesta}[c.2 -- ¿Cola de mensajes o registro de eventos?]
-	\textbf{Para las interacciones asíncronas elijo:} \guia{cola de mensajes / registro de eventos / ambos.}\\
-	\textbf{Justificación (orden de los mensajes, si hay que volver a leer eventos pasados, número de consumidores, costo de operación):} \guia{...}
+	\textbf{Para las interacciones asíncronas elijo:} Cola de mensajes (RabbitMQ)\\
+	\textbf{Justificación (orden de los mensajes, si hay que volver a leer eventos pasados, número de consumidores, costo de operación):} No se usa un registro de eventos como Kafka.\\
+	Orden de los mensajes: Solo importa el orden dentro de un mismo lote y ese orden; de hecho, lo garantiza el mismo flujo porque la calidad no se aprueba sin que el lote exista en un núcleo.
+	No se necesita volver a leer eventos pasados, el historial de lotes, calidad y pagos queda guardado en MySQL que es la fuente de verdad. Los números de consumidores son pocos y fijos. En costo de operación el volumen es bajo. RabbitMQ funciona en un solo contenedor con poca memoria.
 	\vspace{1.2cm}
 \end{respuesta}
 
@@ -215,21 +217,31 @@
 		\toprule
 		\textbf{Contenedor (servicio)} & \textbf{Servidor} & \textbf{Red(es)} & \textbf{Volumen} & \textbf{Por qué ahí} \\
 		\midrule
-		\guia{...} & \guia{S1/S2/S3} & \guia{...} & \guia{sí/no} & \guia{...} \\
-		\guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		\guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		\guia{...} & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
+		proxy-nucleo & S1 & red-nucleo & no & Entrada HTTPS del personal de sede, reparte el tráfico entre las dos réplicas del núcleo \\
+		nucleo-app (2 réplecia) & S1 & red-nucleo & no & Lotes, calidad y pagos, todo esta en MySQL \\
+		mysql-nucleo & S1 & red-nucleo & si & Fuente de verdad de lotes, calidad y pagos \\
 		\bottomrule
+		rabbitmq & S2 & red-mensajeria & si & Colas durables y mensajes persistentes \\
+		certificados & S2 & red-mensajeria & no & Su estado son las solicitudes en la cola \\
+		respaldo-mysql & S2 & red-mensajeria & si & Guardar copias directas en mysql-nucleo \\
+		\bottomrule
+		proxy-portal & S3 & red-portal-pub & no & Unica entrada publica desde internet \\
+		portal-app & S3 & red-portal-pub & no & Atiende consulta de compradores leyendo solo la base de lectura \\
+		portal-proyector & S3 & red-portal-pub & no & Consume los eventos estadolote de RabbitMQ \\
 	\end{tabularx}
 	\renewcommand{\arraystretch}{1}
-	\guia{Agregue las filas que necesite.}
+	
 \end{respuesta}
 
 \begin{respuesta}[d.2 -- Justificación]
-	\textbf{Cómo evito que el portal afecte al registro de lotes:} \guia{...}
+	\textbf{Cómo evito que el portal afecte al registro de lotes:} El portal esta en otro servidor fisico, con su propia base de lectura y no tiene ninguna ruta de red hacia S1. Se alimenta solo de eventos que llegan popr RabbitMQ
 	\vspace{0.8cm}
 
-	\textbf{Cómo actualizo un servicio sin perder datos:} \guia{...}
+	\textbf{Cómo actualizo un servicio sin perder datos:} 1. Antes de actualizar se toma un respaldo de mysql-nucleo.
+	2. Los datos viven en los volumenes, no dentro de los contenedores.
+	3. El nucleo corre en dos réplicas
+	4. Mientras un consumidor reinicia, los mensajes esperan en las colas
+	5. Los cambios en la base se hacen compatibles con la versión anterior.
 	\vspace{0.8cm}
 \end{respuesta}
 
@@ -237,14 +249,18 @@
 \inciso{e}{0,5/10, Unidad I} Cuando un centro de acopio pierde el internet durante 40 minutos, el sistema queda dividido en dos partes que no se comunican. Decide qué debe priorizar el sistema en ese momento: \textbf{seguir registrando lotes}, aunque la sede central vea datos desactualizados (disponibilidad), o \textbf{rechazar registros} hasta que vuelva la conexión (consistencia). Justifica tu decisión con el modelo CAP. Explica cómo se pondrían de acuerdo los datos cuando vuelva la conexión, por ejemplo qué pasa si el mismo lote se registró dos veces.
 
 \begin{respuesta}[e -- Decisión según el modelo CAP]
-	\textbf{Mi sistema prioriza:} \guia{disponibilidad (AP) / consistencia (CP).}\\
-	\textbf{Justificación con el modelo CAP y los datos del caso:} \guia{...}
+	\textbf{Mi sistema prioriza:} disponibilidad (AP)\\
+	\textbf{Justificación con el modelo CAP y los datos del caso:} En CacaoTrack la partición no es una rareza, el internet del centro se cae varias veces al dia, entre otros aspectos. La elección no es igual para todo el sistema, el paso a productores solo se ejecuta en la sede sobre MySQL del nucleo, por lo que ahi se mantiene consistencia.
 	\vspace{1.0cm}
 
-	\textbf{Cómo se reconcilian los datos al volver la conexión:} \guia{...}
+	\textbf{Cómo se reconcilian los datos al volver la conexión:} 1. Durante el corte, el agente guarda cada lote
+	2. Al volver la conexion el agente envia los pendientes
+	3. No hay conflicto de escritura sobre ningun dato
 	\vspace{1.0cm}
 
-	\textbf{Cómo evito que un lote quede registrado dos veces:} \guia{...}
+	\textbf{Cómo evito que un lote quede registrado dos veces:} Cada lote recibe en el centro un identificador unico. El nucleo tiene ese identificador como clave unica.
+	\\
+	Si un operador registro dos veces el mismo lote fisico, el nucleo detecta coicnidencia de productor.
 	\vspace{0.8cm}
 \end{respuesta}
 
