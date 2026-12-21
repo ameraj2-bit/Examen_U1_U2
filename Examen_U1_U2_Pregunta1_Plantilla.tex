@@ -129,8 +129,8 @@
 		\toprule
 		\textbf{Criterio del caso} & \textbf{Monolito modular} & \textbf{SOA (servicios)} & \textbf{Microservicios síncronos} & \textbf{Microservicios con cola de mensajes} \\
 		\midrule
-		Portal lento que bloquea el registro de lotes & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		Servicio de certificados que tarda 30 s & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
+		Portal lento que bloquea el registro de lotes & No cambia ya que el portal sigue en el mismo proceso y la misma base de datos MySQL & Mejora parcial porque el portal pasa a ser un servicio, pero ESB y la base compartida siguen siendo cuellos de botellas & Mejora parcial porque el portal se aisla, pero cada consulta llama por REST al servicio de lotes & Resuelve porque el portal lee su propia vista alimentada por eventos \\
+		Servicio de certificados que tarda 30 s & No cambia ya que la llamada sigue siendo síncrona dentro del proceso y retiene el flujo de pagos. & Mejora principal porque el ESB puede poner tiempos de espera, pero la medicion suele ser petición - respuesta & Empeora la cadena de pago - certificado, los 30 hilos quedan retenidos & Resuelve porque la solicitud se encola y un trabajador la procesa con reintentos \\
 		Cortes de internet de 10 a 40 min & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
 		Actualizar sin detener el sistema & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
 		Equipo de 4 desarrolladores & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
