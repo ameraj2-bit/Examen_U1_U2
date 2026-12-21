@@ -131,10 +131,10 @@
 		\midrule
 		Portal lento que bloquea el registro de lotes & No cambia ya que el portal sigue en el mismo proceso y la misma base de datos MySQL & Mejora parcial porque el portal pasa a ser un servicio, pero ESB y la base compartida siguen siendo cuellos de botellas & Mejora parcial porque el portal se aisla, pero cada consulta llama por REST al servicio de lotes & Resuelve porque el portal lee su propia vista alimentada por eventos \\
 		Servicio de certificados que tarda 30 s & No cambia ya que la llamada sigue siendo síncrona dentro del proceso y retiene el flujo de pagos. & Mejora principal porque el ESB puede poner tiempos de espera, pero la medicion suele ser petición - respuesta & Empeora la cadena de pago - certificado, los 30 hilos quedan retenidos & Resuelve porque la solicitud se encola y un trabajador la procesa con reintentos \\
-		Cortes de internet de 10 a 40 min & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		Actualizar sin detener el sistema & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		Equipo de 4 desarrolladores & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		Costo de operación con 3 servidores & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
+		Cortes de internet de 10 a 40 min & No cambia porque los 5 centros siguen dependiendo de una conexión & No cambia porque los servicios están en la sede & Empeora porque REST exige que el receptor responda en el momento  & Reseulve con almacenamiento local \\
+		Actualizar sin detener el sistema & No cambia todo se despliega junto & Mejora parcial porque los servicios se despliegan por separado & Mejora parcial, cada servicio se despliega solo & Resuelve ya que la cola durable guarda los mensajes miestras el consumidor se actualiza \\
+		Equipo de 4 desarrolladores & Resuelve, un solo código y un solo despliegue & Empeora porque el ESB, los contratos y la orquestación exigen especialistas que el equipo no tiene & Empeora porque 5 servicios con 5 bases, contratos y monitoreo es demasiado para 4 personas & Empeora ademas de los servicios, exige idempotencia, consistencia eventual y depuración \\
+		Costo de operación con 3 servidores & Resuelve porque cabe en un servidor aunque no aprovecha los otros dos para aislar cargar & Empeora porque el ESB ocupa un servidor propio y deja solo dos para los servicios & Empeora porque 5 servicios mpas 5 bases no caben con holgura en 3 servidores & Empeora un poco porque suma el broker, con 5 servicios y 5 bases se saturan los 3 servidores \\
 		\bottomrule
 	\end{tabularx}
 	\renewcommand{\arraystretch}{1}
@@ -142,36 +142,27 @@
 \end{respuesta}
 
 \begin{respuesta}[a.2 -- Decisión y opciones descartadas]
-	\textbf{Opción elegida (o combinación):} \guia{...}
+	\textbf{Opción elegida (o combinación):} Monolito modular para el núcleo (registro de lotes, control de calidad y pago a productores) más dos servicios separados, comunicación de forma asíncrona mediante una cola de mensajes con RabbitMQ, y un agente local con almacenamiento propio en cada uno de los 5 centros de acopio.
 	\vspace{0.8cm}
 
-	\textbf{Por qué descarto cada una de las otras opciones (con datos del caso):} \guia{...}
+	\textbf{Por qué descarto cada una de las otras opciones (con datos del caso):} 1. Monolito modular puro: Ordena el código pero no separa los recursos. En consecha el portal seguiría el registro de los 3000 lotes diarios.
+	2. SOA con ESB: El bus necesita un servidor propio de los 3 disponibles y conocimiento especializado que un equipo de 4 desarrolladores no cuenta.
+	3. Microservicios síncronos: La espera de hasta 30 segundos del servicio extermo se propagaría a quien llame, y los cortes de internet harian fallar cada registro REST.
+	4. Microservicios con cola: Se adapta su patrón de comunicación, pero no su granualidad, con 5 servicios con base propia más el broker no caben con holgura em 3 servidores
 	\vspace{1.6cm}
 
-	\textbf{Qué pierdo al elegir esta opción:} \guia{...}
+	\textbf{Qué pierdo al elegir esta opción:} Se pierde la consistencia inmediata porque el portal y la sede ven el estado con segundos de atraso, también se pierde la simplicidad operativa porque aparece un bróker que hay que vigilar y mensajes duplicados, tambien el núcleo sigue desplegándose junto
 	\vspace{0.8cm}
 \end{respuesta}
 
 % ---------------- Inciso b ----------------
 \inciso{b}{0,6/10} Dibuja los componentes de la opción que elegiste y cómo se comunican. Distingue con líneas distintas la comunicación síncrona de la asíncrona, e indica qué funciones del caso separas y cuáles dejas juntas.
 
-\begin{respuesta}[b.1 -- Diagrama de componentes y comunicación]
-	\guia{Reemplace el esqueleto por su diagrama. Use líneas continuas para comunicación sincrónica y discontinuas para asíncrona.}
-
+\begin{respuesta}[b.1 -- Diagrama de componentes y comuncicación]
 	\begin{center}
-		\begin{tikzpicture}[
-			comp/.style={draw=uteqBlue, fill=uteqBlue!6, rounded corners=2pt, minimum width=3cm, minimum height=0.9cm, align=center, font=\small},
-			sinc/.style={-{Stealth}, thick, uteqBlue},
-			asinc/.style={-{Stealth}, thick, dashed, uteqTeal}
-			]
-			\node[comp] (c1) {Componente 1};
-			\node[comp, right=1.6cm of c1] (c2) {Componente 2};
-			\node[comp, below=1.2cm of c1] (c3) {Componente 3};
-			\draw[sinc] (c1) -- node[above, font=\scriptsize]{protocolo} (c2);
-			\draw[asinc] (c1) -- node[left, font=\scriptsize]{evento} (c3);
-		\end{tikzpicture}
-	\end{center}
-\end{respuesta}
+		\includegraphics[width=\linewidth]{diagrama_b1.png}
+		\end{center}
+		\end{respuesta}
 
 \begin{respuesta}[b.2 -- Funciones separadas y funciones que quedan juntas]
 	\renewcommand{\arraystretch}{1.6}
@@ -179,11 +170,11 @@
 		\toprule
 		\textbf{Función del caso} & \textbf{¿Separada o junta?} & \textbf{Con qué componente queda y por qué} \\
 		\midrule
-		Registro de lotes (acopio) & \guia{...} & \guia{...} \\
-		Control de calidad & \guia{...} & \guia{...} \\
-		Pago a productores & \guia{...} & \guia{...} \\
-		Certificado fitosanitario & \guia{...} & \guia{...} \\
-		Portal de compradores & \guia{...} & \guia{...} \\
+		Registro de lotes (acopio) & Junta & Núcleo y agente local en cada centro, porque comparte datos del lote con calidad y pago \\
+		Control de calidad & Junta & Núcleo, porque trabaja sobre el mismo lote recién registrado \\
+		Pago a productores & Junta & Núcleo, porque depende de calidad y de los datos del productos \\
+		Certificado fitosanitario & Separada & Servicio de certificado, porque el servicio externo tarda hasta 30 segundos o no responde \\
+		Portal de compradores & Separada & Portal + base de lectura, porque cuando muchos compradores entran se bloquea el registro \\
 		\bottomrule
 	\end{tabularx}
 	\renewcommand{\arraystretch}{1}
@@ -199,8 +190,8 @@
 		\toprule
 		\textbf{Interacción} & \textbf{Síncrona o asíncrona} & \textbf{Tecnología} & \textbf{Si el receptor está caído} & \textbf{Justificación con datos del caso} \\
 		\midrule
-		1. El centro de acopio registra un lote & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
-		2. Se solicita el certificado al servicio externo & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
+		1. El centro de acopio registra un lote & Asíncrona & Cola de mensajes RabbitMQ más almacenamiento local & Si no hay internet, el agente guarda el lote en su base local y lo reenvía al volver. & El internet de los centros se cae varias veces al día durante 10 a 40 min \\
+		2. Se solicita el certificado al servicio externo & Asíncrona hacia el servicio de certificados y síncrona (REST) & RabbitMQ con reintentos y cola de mensajes fallidos & La solicitud queda en cola. Si se agota los reintentos pasa a la cola de fallidos & El servicio externo tarda hasta 30 segundos \\
 		3. Un comprador consulta el estado de su lote & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
 		4. Al aprobarse la calidad, se genera el pago & \guia{...} & \guia{...} & \guia{...} & \guia{...} \\
 		\bottomrule
